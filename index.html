@@ -21,7 +21,7 @@
 </head>
 <body>
 <h1>AgriProfit</h1>
-<label>Crop <select id="crop"><option>Groundnuts</option><option>Soya beans</option></select></label>
+<label>Crop <select id="crop"></select></label>
 <button id="back">← Home</button>
 <nav id="home"></nav>
 
@@ -110,12 +110,24 @@ const regions = {
 };
 const districts = r => r ? regions[r].split(",") : Object.keys(regions).flatMap(districts);
 const costIds = ["qty", "cost", "other", "loss", "fee"];
+const crops = ["Groundnuts", "Soya beans", "Maize", "Rice", "Beans", "Pigeon peas", "Cowpeas", "Sorghum",
+  "Millet", "Cassava", "Sweet potatoes", "Irish potatoes", "Sunflower", "Sesame", "Wheat", "Cotton",
+  "Tobacco", "Tomatoes", "Onions", "Cabbage", "Bananas"];
+// Words used to recognise each crop in the WFP file
+const cropWords = [["Groundnuts", /groundnut/i], ["Soya beans", /soya ?bean|soybean/i],
+  ["Pigeon peas", /pigeon/i], ["Cowpeas", /cow ?pea/i], ["Sweet potatoes", /sweet potato/i],
+  ["Irish potatoes", /potato/i], ["Maize", /maize/i], ["Rice", /rice/i], ["Beans", /beans/i],
+  ["Sorghum", /sorghum/i], ["Millet", /millet/i], ["Cassava", /cassava/i],
+  ["Tomatoes", /tomato/i], ["Onions", /onion/i], ["Cabbage", /cabbage/i], ["Bananas", /banana/i]];
+$("crop").replaceChildren(...crops.map(c => new Option(c)));
+
 let data = { prices: [], transport: {}, batch: {}, places: {} };
 try { Object.assign(data, JSON.parse(localStorage.getItem("agriprofit"))); } catch (e) {}
 let market = "";
 
 function save() {
-  try { localStorage.setItem("agriprofit", JSON.stringify(data)); }
+  const mine = { ...data, prices: data.prices.filter(p => !p.auto) };   // downloaded prices are not stored on the phone
+  try { localStorage.setItem("agriprofit", JSON.stringify(mine)); }
   catch (e) { alert("Could not save on this device."); }
 }
 const past = m => data.prices.filter(p => p.crop === $("crop").value && p.market === m)
@@ -266,6 +278,8 @@ function refresh() {
   trends(); update();
 }
 
+$("add").onclick = () => row($("rows"), true);
+
 $("aSave").onclick = () => {
   let name = clean($("aName").value);
   const date = $("aDate").value, price = val("aPrice"), crop = $("crop").value;
@@ -292,13 +306,13 @@ $("file").onchange = async e => {
     let crop = get("crop");
     if (wfp) {
       const item = get("commodity");
-      crop = /oil|blend|unshelled/i.test(item) ? "" : /groundnut/i.test(item) ? "Groundnuts"
-           : /soya ?bean|soybean/i.test(item) ? "Soya beans" : "";
+      const match = cropWords.find(x => x[1].test(item));
+      crop = match && !/oil|flour|blend|unshelled|pieces/i.test(item) ? match[0] : "";
       if (get("unit").toUpperCase() !== "KG" || get("currency") !== "MWK" ||
           get("pricetype").toLowerCase() !== "retail") return;
     }
     const m = clean(get("market")), date = get("date"), price = Number(get("price"));
-    if (!["Groundnuts", "Soya beans"].includes(crop) || !m || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !(price > 0)) return;
+    if (!crops.includes(crop) || !m || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !(price > 0)) return;
     const d = districts("").find(x => plain(get(wfp ? "admin2" : "district")).includes(plain(x)));
     if (d) data.places[m] = d;
     const key = [crop, m, date].join("|");
@@ -319,7 +333,8 @@ $("file").onchange = async e => {
 };
 
 $("export").onclick = () => {
-  const lines = data.prices.map(p => [p.crop, p.market, p.date, p.price, data.places[p.market] || ""].join(","));
+  const lines = data.prices.filter(p => !p.auto)
+    .map(p => [p.crop, p.market, p.date, p.price, data.places[p.market] || ""].join(","));
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob(["crop,market,date,price,district\n" + lines.join("\n")]));
   a.download = "agriprofit-prices.csv";
@@ -359,6 +374,15 @@ document.addEventListener("input", e => {
   if (e.target.id === "target") trends();
   update();
 });
+
+// Prices downloaded each month by the GitHub job (the file exists only online)
+fetch("prices.json").then(r => r.json()).then(file => {
+  const have = new Set(data.prices.map(p => [p.crop, p.market, p.date].join("|")));
+  file.prices.forEach(p => { if (!have.has([p.crop, p.market, p.date].join("|"))) data.prices.push({ ...p, auto: true }); });
+  Object.entries(file.places).forEach(([m, d]) => data.places[m] = data.places[m] || d);
+  refresh();
+}).catch(() => {});   // no file yet, or running offline: use saved records only
+
 refresh();
 open(null);
 </script>
