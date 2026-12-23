@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgriProfit</title>
+<style>
+  body { font-family: Verdana, sans-serif; max-width: 460px; margin: auto; padding: 16px; background: #f7faf5; color: #3b2a1a; }
+  h1, h2 { color: #1f5c3a; }
+  label { display: block; margin-bottom: 8px; font-size: .9rem; }
+  input, select { width: 100%; box-sizing: border-box; padding: 9px; margin-top: 3px; font-size: 1rem; }
+  button { padding: 10px 14px; margin: 4px 4px 0 0; border: 2px solid #1f5c3a; background: white; color: #1f5c3a; font-size: 1rem; }
+  button.on, #home button { background: #1f5c3a; color: white; }
+  #home { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #home button { min-height: 80px; }
+  [hidden] { display: none !important; }
+  .market { border-left: 5px solid #e8b04b; padding-left: 10px; margin: 14px 0; }
+  .out { white-space: pre-line; font-weight: bold; }
+  svg { width: 100%; background: white; }
+</style>
+</head>
+<body>
+<h1>AgriProfit</h1>
+<label>Crop <select id="crop"><option>Groundnuts</option><option>Soya beans</option></select></label>
+<button id="back">← Home</button>
+<nav id="home"></nav>
+
+<section data-title="Add a price">
+  <label>Region <select id="aR"></select></label>
+  <label>District <select id="aD"></select></label>
+  <label>Area or market <input id="aName" list="known"></label><datalist id="known"></datalist>
+  <label>Date <input id="aDate" type="date"></label>
+  <label>Price per kg (MWK) <input id="aPrice" type="number"></label>
+  <button id="aSave">Save price</button>
+  <p id="aMsg"></p>
+</section>
+
+<section data-title="Price trends">
+  <label>Region <select id="tR"></select></label>
+  <label>District <select id="tD"></select></label>
+  <p>Tap a market:</p><div id="chips"></div>
+  <div id="chart"></div>
+  <p id="info" class="out"></p>
+  <label>Alert me at price per kg <input id="target" type="number"></label>
+  <p id="alerts" class="out"></p>
+  <div id="records"></div>
+</section>
+
+<section data-title="Profit calculator">
+  <div class="slot"></div>
+  <div id="one"></div>
+  <label>Profit you want, total <input id="want" type="number"></label>
+  <p id="profit" class="out"></p>
+</section>
+
+<section data-title="Compare markets">
+  <div class="slot"></div>
+  <div id="rows"></div>
+  <button id="add">+ Add another market</button>
+  <p id="ranking" class="out"></p>
+  <div id="both"></div>
+</section>
+
+<section data-title="Sell raw or process">
+  <label>Nuts or beans (kg) <input id="kg" type="number"></label>
+  <label>Raw price per kg <input id="raw" type="number"></label>
+  <label>Litres of oil from 100 kg <input id="oil" type="number"></label>
+  <label>Oil price per litre <input id="oilP" type="number"></label>
+  <label>Kg of cake from 100 kg <input id="cake" type="number"></label>
+  <label>Cake price per kg <input id="cakeP" type="number"></label>
+  <label>Total processing cost <input id="pc" type="number"></label>
+  <p id="process" class="out"></p>
+</section>
+
+<section data-title="Sell now or store">
+  <label>Quantity (kg) <input id="sq" type="number"></label>
+  <label>Price now per kg <input id="now" type="number"></label>
+  <label>Expected price later <input id="later" type="number"></label>
+  <label>Months stored <input id="months" type="number"></label>
+  <label>Weight lost in storage (%) <input id="sl" type="number"></label>
+  <label>Storage cost <input id="sc" type="number"></label>
+  <label>Interest per month (%) <input id="rate" type="number"></label>
+  <p id="store" class="out"></p>
+</section>
+
+<section data-title="Load or back up">
+  <label>Load a CSV (WFP file or your backup) <input id="file" type="file" accept=".csv"></label>
+  <p id="fMsg"></p>
+  <button id="export">Download backup</button>
+</section>
+
+<div id="costs">
+  <label>Quantity (kg) <input id="qty" type="number"></label>
+  <label>Cost per kg (MWK) <input id="cost" type="number"></label>
+  <label>Other costs, total <input id="other" type="number"></label>
+  <label>Weight lost (%) <input id="loss" type="number"></label>
+  <label>Market fee (%) <input id="fee" type="number"></label>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const val = id => Number($(id).value) || 0;
+const money = v => "MWK " + Math.round(v).toLocaleString();
+const clean = s => (s || "").replace(/[<>&,"]/g, " ").trim();
+const DAY = 86400000;
+const regions = {
+  Northern: "Chitipa,Karonga,Likoma,Mzimba,Nkhata Bay,Rumphi",
+  Central: "Dedza,Dowa,Kasungu,Lilongwe,Mchinji,Nkhotakota,Ntcheu,Ntchisi,Salima",
+  Southern: "Balaka,Blantyre,Chikwawa,Chiradzulu,Machinga,Mangochi,Mulanje,Mwanza,Neno,Nsanje,Phalombe,Thyolo,Zomba"
+};
+const districts = r => r ? regions[r].split(",") : Object.keys(regions).flatMap(districts);
+const costIds = ["qty", "cost", "other", "loss", "fee"];
+let data = { prices: [], transport: {}, batch: {}, places: {} };
+try { Object.assign(data, JSON.parse(localStorage.getItem("agriprofit"))); } catch (e) {}
+let market = "";
+
+function save() {
+  try { localStorage.setItem("agriprofit", JSON.stringify(data)); }
+  catch (e) { alert("Could not save on this device."); }
+}
+const past = m => data.prices.filter(p => p.crop === $("crop").value && p.market === m)
+  .sort((a, b) => a.date.localeCompare(b.date));
+const names = () => [...new Set(data.prices.filter(p => p.crop === $("crop").value).map(p => p.market))].sort();
+const options = (select, list, first) =>
+  select.replaceChildren(new Option(first, ""), ...list.map(x => new Option(x)));
+function location2(r, d) {
+  options(r, Object.keys(regions), "All regions");
+  options(d, districts(""), "All districts");
+  r.onchange = () => { options(d, districts(r.value), "All districts"); trends(); };
+  d.onchange = () => trends();
+}
+
+// Forecast from the last 12 months of records only
+function forecast(h) {
+  if (!h.length) return null;
+  const end = Date.parse(h[h.length - 1].date);
+  const r = h.filter(p => end - Date.parse(p.date) <= 365 * DAY);
+  const x = r.map(p => (Date.parse(p.date) - Date.parse(r[0].date)) / DAY);
+  const last = x[x.length - 1];
+  if (r.length < 5 || last < 14) return null;
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+  const mx = mean(x), my = mean(r.map(p => p.price));
+  const slope = x.reduce((s, v, i) => s + (v - mx) * (r[i].price - my), 0) /
+                x.reduce((s, v) => s + (v - mx) ** 2, 0);
+  return Math.max(0, my + slope * (last + 30 - mx));
+}
+
+function chart(list) {
+  const all = list.flatMap(m => past(m));
+  if (!all.length) return "No prices yet.";
+  const t = all.map(p => Date.parse(p.date)), v = all.map(p => p.price);
+  const t0 = Math.min(...t), t1 = Math.max(...t), low = Math.min(...v), high = Math.max(...v);
+  const colors = ["#1f5c3a", "#c97b00", "#2563a8", "#a8323e", "#6b3fa0"];
+  let lines = "", key = "";
+  list.forEach((m, i) => {
+    const c = colors[i % colors.length];
+    const pts = past(m).map(p => [10 + (Date.parse(p.date) - t0) / (t1 - t0 || 1) * 330,
+                                  140 - (p.price - low) / (high - low || 1) * 120]);
+    lines += `<polyline points="${pts.join(" ")}" fill="none" stroke="${c}" stroke-width="2"/>`;
+    if (pts.length < 40) pts.forEach(([x, y]) => lines += `<circle cx="${x}" cy="${y}" r="3" fill="${c}"/>`);
+    key += `<span style="color:${c}">■ ${clean(m)}</span> `;
+  });
+  return `<svg viewBox="0 0 350 150">${lines}</svg>${key}<br>Lowest ${money(low)}, highest ${money(high)}`;
+}
+
+function trends() {
+  const allowed = $("tD").value ? [$("tD").value] : $("tR").value ? districts($("tR").value) : null;
+  const list = names().filter(m => !allowed || allowed.includes(data.places[m]));
+  if (!list.includes(market)) market = list[0] || "";
+  $("chips").replaceChildren(...list.map(m => {
+    const b = document.createElement("button");
+    b.textContent = m;
+    b.className = m === market ? "on" : "";
+    b.onclick = () => { market = m; trends(); };
+    return b;
+  }));
+  const h = past(market), last = h[h.length - 1], before = h[h.length - 2], f = forecast(h);
+  $("chart").innerHTML = chart(market ? [market] : []);
+  let text = last ? `Latest: ${money(last.price)} (${last.date})` : "No prices for this location.";
+  if (before) text += `\nChange since ${before.date}: ${((last.price / before.price - 1) * 100).toFixed(0)}%`;
+  text += f !== null ? `\nRough estimate 30 days after that: ${money(f)}` : "\nForecast needs 5 recent prices over 14 days.";
+  const months = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+  if (new Set(h.map(p => p.date.slice(0, 4))).size > 1) {
+    text += "\n\nAverage by month:";
+    months.forEach((name, i) => {
+      const v = h.filter(p => Number(p.date.slice(5, 7)) === i + 1).map(p => p.price);
+      if (v.length) text += `\n${name}: ${money(v.reduce((a, b) => a + b) / v.length)}`;
+    });
+  }
+  $("info").textContent = text;
+  $("alerts").textContent = val("target") ? list.filter(m => past(m).pop().price >= val("target"))
+    .map(m => `${m} has reached your target (${past(m).pop().date})`).join("\n") : "";
+  $("records").replaceChildren(...h.slice(-3).reverse().map(p => {
+    const b = document.createElement("button");
+    b.textContent = `Delete ${p.date}: ${money(p.price)}`;
+    b.onclick = () => { data.prices.splice(data.prices.indexOf(p), 1); save(); refresh(); };
+    return b;
+  }));
+}
+
+// One market entry, used by the calculator and the comparison
+function row(parent, removable) {
+  const box = document.createElement("div");
+  box.className = "market";
+  box.innerHTML = `<label>Market <select></select></label>
+    <label class="new">New market name <input></label>
+    <label>Price per kg (MWK) <input class="price" type="number"></label><small></small>
+    <label>Transport, total <input class="transport" type="number"></label>
+    ${removable ? "<button>Remove</button>" : ""}`;
+  const select = box.querySelector("select");
+  options(select, names(), "Other market");
+  select.onchange = () => {
+    const m = select.value, last = m ? past(m).pop() : null;
+    box.querySelector(".new").hidden = !!m;
+    box.querySelector(".price").value = last ? last.price : "";
+    box.querySelector(".transport").value = data.transport[m] || "";
+    box.querySelector("small").textContent = last ? "Price recorded " + last.date : "";
+    update();
+  };
+  box.querySelector(".transport").onchange = e => {
+    if (select.value) { data.transport[select.value] = Number(e.target.value) || 0; save(); }
+  };
+  if (removable) box.querySelector("button").onclick = () => { box.remove(); update(); };
+  parent.appendChild(box);
+}
+const read = box => ({
+  name: box.querySelector("select").value || box.querySelector(".new input").value || "New market",
+  saved: box.querySelector("select").value,
+  price: Number(box.querySelector(".price").value),
+  transport: Number(box.querySelector(".transport").value) || 0
+});
+
+const sales = price => val("qty") * (1 - val("loss") / 100) * price * (1 - val("fee") / 100);
+const earn = r => sales(r.price) - val("qty") * val("cost") - val("other") - r.transport;
+const ok = () => val("qty") > 0 && val("loss") >= 0 && val("loss") < 100 && val("fee") >= 0 && val("fee") < 100;
+
+function update() {
+  const one = read($("one").firstChild);
+  if (ok() && one.price > 0) {
+    const even = (val("qty") * val("cost") + val("other") + one.transport) / (sales(one.price) / one.price);
+    const max = (sales(one.price) - val("other") - one.transport - val("want")) / val("qty");
+    $("profit").textContent = `Profit: ${money(earn(one))}\nBreak-even price: ${money(even)} per kg
+Most you can pay: ${max > 0 ? money(max) + " per kg" : "nothing at these figures"}`;
+  } else $("profit").textContent = "Enter a quantity and a price.";
+
+  const list = [...$("rows").children].map(read).filter(r => r.price > 0);
+  $("ranking").textContent = ok() ? list.sort((a, b) => earn(b) - earn(a))
+    .map((r, i) => `${i + 1}. ${r.name}: ${money(earn(r))}`).join("\n") : "Enter a quantity.";
+  const saved = list.map(r => r.saved).filter(Boolean);
+  $("both").innerHTML = saved.length ? chart(saved) : "";
+
+  const pressed = val("kg") / 100 * (val("oil") * val("oilP") + val("cake") * val("cakeP")) - val("pc");
+  $("process").textContent = val("kg") ? `Sell raw: ${money(val("kg") * val("raw"))}
+Process: ${money(pressed)}\nProcessing minus raw: ${money(pressed - val("kg") * val("raw"))}` : "";
+
+  const today = val("sq") * val("now");
+  const stored = val("sq") * (1 - val("sl") / 100) * val("later") - val("sc") - today * val("rate") / 100 * val("months");
+  $("store").textContent = today && val("later") ?
+    `${stored > today ? "Storing" : "Selling now"} looks better by ${money(Math.abs(stored - today))}` : "";
+}
+
+function refresh() {
+  $("known").replaceChildren(...names().map(n => new Option(n)));
+  $("one").replaceChildren(); row($("one"), false);
+  $("rows").replaceChildren(); row($("rows"), true); row($("rows"), true);
+  trends(); update();
+}
+
+$("aSave").onclick = () => {
+  let name = clean($("aName").value);
+  const date = $("aDate").value, price = val("aPrice"), crop = $("crop").value;
+  if (!name || !date || price <= 0) { $("aMsg").textContent = "Enter market, date and price."; return; }
+  const same = data.prices.find(p => p.market.toLowerCase() === name.toLowerCase());
+  if (same) name = same.market;
+  data.prices = data.prices.filter(p => !(p.crop === crop && p.market === name && p.date === date));
+  data.prices.push({ crop, market: name, date, price });
+  if ($("aD").value) data.places[name] = $("aD").value;
+  $("aPrice").value = "";
+  $("aMsg").textContent = "Price saved.";
+  save(); refresh();
+};
+
+$("file").onchange = async e => {
+  if (!e.target.files[0]) return;
+  const rows = (await e.target.files[0].text()).split(/\r?\n/).map(l =>
+    l.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(v => v.replace(/"/g, "").trim()));
+  const head = rows[0].map(h => h.toLowerCase()), wfp = head.includes("commodity");
+  const plain = s => (s || "").toLowerCase().replace(/[^a-z]/g, "");
+  const found = {};
+  rows.slice(1).forEach(r => {
+    const get = n => r[head.indexOf(n)] || "";
+    let crop = get("crop");
+    if (wfp) {
+      const item = get("commodity");
+      crop = /oil|blend|unshelled/i.test(item) ? "" : /groundnut/i.test(item) ? "Groundnuts"
+           : /soya ?bean|soybean/i.test(item) ? "Soya beans" : "";
+      if (get("unit").toUpperCase() !== "KG" || get("currency") !== "MWK" ||
+          get("pricetype").toLowerCase() !== "retail") return;
+    }
+    const m = clean(get("market")), date = get("date"), price = Number(get("price"));
+    if (!["Groundnuts", "Soya beans"].includes(crop) || !m || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !(price > 0)) return;
+    const d = districts("").find(x => plain(get(wfp ? "admin2" : "district")).includes(plain(x)));
+    if (d) data.places[m] = d;
+    const key = [crop, m, date].join("|");
+    (found[key] = found[key] || []).push(price);
+  });
+  // Existing records are kept; only new dates are added
+  const have = new Set(data.prices.map(p => [p.crop, p.market, p.date].join("|")));
+  let added = 0;
+  Object.entries(found).forEach(([key, v]) => {
+    if (have.has(key)) return;
+    const [crop, m, date] = key.split("|");
+    data.prices.push({ crop, market: m, date, price: v.reduce((a, b) => a + b) / v.length });
+    added++;
+  });
+  $("fMsg").textContent = `Added ${added} new prices.`;
+  e.target.value = "";
+  save(); refresh();
+};
+
+$("export").onclick = () => {
+  const lines = data.prices.map(p => [p.crop, p.market, p.date, p.price, data.places[p.market] || ""].join(","));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["crop,market,date,price,district\n" + lines.join("\n")]));
+  a.download = "agriprofit-prices.csv";
+  a.click();
+};
+
+// Home menu
+const pages = [...document.querySelectorAll("section")];
+function open(page) {
+  pages.forEach(p => p.hidden = p !== page);
+  $("home").hidden = !!page;
+  $("back").hidden = !page;
+  if (page && page.querySelector(".slot")) page.querySelector(".slot").appendChild($("costs"));
+  $("costs").hidden = !(page && page.querySelector(".slot"));
+  update();
+}
+pages.forEach(p => {
+  const title = document.createElement("h2");
+  title.textContent = p.dataset.title;
+  p.prepend(title);
+  const b = document.createElement("button");
+  b.textContent = p.dataset.title;
+  b.onclick = () => open(p);
+  $("home").appendChild(b);
+});
+
+location2($("tR"), $("tD"));
+options($("aR"), Object.keys(regions), "Choose region");
+options($("aD"), districts(""), "Choose district");
+$("aR").onchange = () => options($("aD"), districts($("aR").value), "Choose district");
+$("aDate").value = new Date().toLocaleDateString("en-CA");
+costIds.forEach(id => $(id).value = data.batch[id] || "");
+$("back").onclick = () => open(null);
+$("crop").onchange = refresh;
+document.addEventListener("input", e => {
+  if (costIds.includes(e.target.id)) { data.batch[e.target.id] = e.target.value; save(); }
+  if (e.target.id === "target") trends();
+  update();
+});
+refresh();
+open(null);
+</script>
+</body>
+</html>
