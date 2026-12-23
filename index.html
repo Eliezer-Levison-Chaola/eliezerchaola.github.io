@@ -46,6 +46,13 @@
   <div id="records"></div>
 </section>
 
+<section data-title="Current prices">
+  <label>Region <select id="cR"></select></label>
+  <label>District <select id="cD"></select></label>
+  <p id="cNote"></p>
+  <div id="cList" class="out"></div>
+</section>
+
 <section data-title="Profit calculator">
   <div class="slot"></div>
   <div id="one"></div>
@@ -210,6 +217,27 @@ function trends() {
   }));
 }
 
+// Latest recorded price in every market, highest first
+function current() {
+  const allowed = $("cD").value ? [$("cD").value] : $("cR").value ? districts($("cR").value) : null;
+  const rows = names().filter(m => !allowed || allowed.includes(data.places[m])).map(m => {
+    const h = past(m), last = h[h.length - 1], before = h[h.length - 2];
+    return {
+      m, last,
+      change: before ? (last.price / before.price - 1) * 100 : null,
+      age: Math.round((Date.now() - Date.parse(last.date)) / DAY)
+    };
+  }).sort((a, b) => b.last.price - a.last.price);
+  $("cNote").textContent = rows.length
+    ? `${$("crop").value}: ${rows.length} markets, highest price first`
+    : "No prices for this location.";
+  $("cList").textContent = rows.map(r =>
+    `${r.m}: ${money(r.last.price)} per kg\n   ${r.last.date}` +
+    (r.age > 90 ? ` (old: ${r.age} days ago)` : "") +
+    (r.change === null ? "" : `, ${r.change > 0 ? "+" : ""}${r.change.toFixed(0)}% since the previous price`)
+  ).join("\n\n");
+}
+
 // One market entry, used by the calculator and the comparison
 function row(parent, removable) {
   const box = document.createElement("div");
@@ -275,7 +303,7 @@ function refresh() {
   $("known").replaceChildren(...names().map(n => new Option(n)));
   $("one").replaceChildren(); row($("one"), false);
   $("rows").replaceChildren(); row($("rows"), true); row($("rows"), true);
-  trends(); update();
+  trends(); current(); update();
 }
 
 $("add").onclick = () => row($("rows"), true);
@@ -360,6 +388,11 @@ pages.forEach(p => {
   b.onclick = () => open(p);
   $("home").appendChild(b);
 });
+
+options($("cR"), Object.keys(regions), "All regions");
+options($("cD"), districts(""), "All districts");
+$("cR").onchange = () => { options($("cD"), districts($("cR").value), "All districts"); current(); };
+$("cD").onchange = current;
 
 location2($("tR"), $("tD"));
 options($("aR"), Object.keys(regions), "Choose region");
